@@ -1,82 +1,96 @@
--- Uppgift 9 --
--- Structural top module for the multiplexed 7-segment counter.
+-- Detta är huvudkomponenten som kopplar ihop samtliga block.
+--     Entity: bin_to_bcd
 --
--- Every block/komponent is its own entity (see the other files in src/) and
--- is instantiated and wired together here -- this is structural VHDL
--- (Free Range VHDL, chapter 9).
+--     Ingång: bin(7 downto 0)
 --
---   counter      : 30-bit up/down counter (switch = up/down, reset)
---   bin_to_bcd   : 8 MSBs -> three BCD digits (ones/tens/hundreds)
---   mux_31       : cycles through the three digits
---   dec_24       : activates one anode at a time
---   bcd_to_sseg  : digit -> segment code
+--     Utgångar: bcd0, bcd1, bcd2 (4 bitar vardera).
 --
--- The 100 MHz clock is divided down so each digit stays lit long enough to
--- be seen but switches fast enough to avoid flicker (a 49999 counter gives a
--- 2 kHz digit tick; three digits -> ~667 full refreshes per second).
-library IEEE;
-use IEEE.STD_LOGIC_1164.ALL;
-use IEEE.NUMERIC_STD.ALL;
+--     bcd0 = ental, bcd1 = tiotal, bcd2 = hundratal.
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
 
 entity counter_sseg_top is
-  port (
-    clk, switch, reset : in  std_logic;
-    an    : out std_logic_vector(3 downto 0);
-    sseg  : out std_logic_vector(6 downto 0);
-    LEDs  : out std_logic_vector(7 downto 0)
-  );
+    port (
+        clk     : in  std_logic;
+        switch  : in  std_logic;
+        reset   : in  std_logic;
+
+        an      : out std_logic_vector(3 downto 0);
+        sseg    : out std_logic_vector(6 downto 0);
+        LEDs    : out std_logic_vector(7 downto 0)
+    );
 end entity counter_sseg_top;
 
 architecture structural of counter_sseg_top is
-  signal count_val : std_logic_vector(29 downto 0);
-  signal bin8      : std_logic_vector(7 downto 0);
-  signal h, t, o   : unsigned(3 downto 0);
-  signal digit     : std_logic_vector(3 downto 0);
-  signal sel       : std_logic_vector(1 downto 0) := "00";
-  signal scan_div  : unsigned(15 downto 0) := (others => '0');
+
+    -- Räknarens utgång
+    signal count_value : std_logic_vector(29 downto 0);
+
+    -- Binärt värde till BCD
+    signal binary_value : unsigned(7 downto 0);
+
+    -- BCD-siffror
+    signal bcd0 : unsigned(3 downto 0);
+    signal bcd1 : unsigned(3 downto 0);
+    signal bcd2 : unsigned(3 downto 0);
+
+    -- Multiplexer
+    signal mux_bcd : std_logic_vector(3 downto 0);
+    signal mux_sel : std_logic_vector(1 downto 0);
+
 begin
-  -- Main counter.
-  u_count: entity work.counter
-    port map (clk => clk, up => switch, reset => reset, count => count_val);
 
-  -- LED display of the top counter bits + binary-to-BCD conversion.
-  bin8 <= count_val(29 downto 22);
-  LEDs <= bin8;
+    -- 30-bitars räknare
+    counter_inst : entity work.counter
+        port map (
+            clk    => clk,
+            switch => switch,
+            reset  => reset,
+            count  => count_value
+        );
 
-  u_bcd: entity work.bin_to_bcd
-    port map (bin => unsigned(bin8), bcd0 => o, bcd1 => t, bcd2 => h);
+    -- De åtta mest signifikanta bitarna
+    binary_value <= unsigned(count_value(29 downto 22));
 
-  -- Multiplex the three digits; sel=00 -> ones, 01 -> tens, 10 -> hundreds.
-  u_mux: entity work.mux_31
-    port map (sel => sel, d0 => std_logic_vector(o),
-                       d1 => std_logic_vector(t),
-                       d2 => std_logic_vector(h), y => digit);
+    -- Binär till BCD
+    bin_to_bcd_inst : entity work.bin_to_bcd
+        port map (
+            bin  => binary_value,
+            bcd0 => bcd0,
+            bcd1 => bcd1,
+            bcd2 => bcd2
+        );
 
-  -- One anode active at a time.
-  u_dec: entity work.dec_24
-    port map (sel => sel, an => an);
+    -- 3-till-1 multiplexer
+    mux_inst : entity work.mux_31
+        generic map (
+            DIVISOR => 100000
+        )
+        port map (
+            clk     => clk,
+            bcd0    => std_logic_vector(bcd0),
+            bcd1    => std_logic_vector(bcd1),
+            bcd2    => std_logic_vector(bcd2),
+            bcd_out => mux_bcd,
+            sel     => mux_sel
+        );
 
-  -- Digit to segments.
-  u_seg: entity work.bcd_to_sseg
-    port map (bcd => digit, sseg => sseg);
+    -- 2-till-4 dekoder
+    decoder_inst : entity work.dec_24
+        port map (
+            sel => mux_sel,
+            an  => an
+        );
 
-  -- Scan driver: cycle sel and refresh digits ~667 times per second.
-  process(clk)
-  begin
-    if rising_edge(clk) then
-      if reset = '1' then
-        scan_div <= (others => '0');
-        sel <= "00";
-      elsif scan_div = to_unsigned(49999, scan_div'length) then
-        scan_div <= (others => '0');
-        if sel = "10" then
-          sel <= "00";
-        else
-          sel <= std_logic_vector(unsigned(sel) + 1);
-        end if;
-      else
-        scan_div <= scan_div + 1;
-      end if;
-    end if;
-  end process;
+    -- BCD till 7-segment
+    sseg_inst : entity work.bcd_to_sseg
+        port map (
+            bcd  => mux_bcd,
+            sseg => sseg
+        );
+
+    -- Visa binärvärdet på lysdioderna
+    LEDs <= count_value(29 downto 22);
+
 end architecture structural;

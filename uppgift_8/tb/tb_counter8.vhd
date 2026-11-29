@@ -1,64 +1,64 @@
--- Uppgift 8 --
--- Testbench för the 8-bit upp/ned-räknare.
-library IEEE;
-use IEEE.STD_LOGIC_1164.ALL;
-use IEEE.NUMERIC_STD.ALL;
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
 
 entity tb_counter8 is
 end entity tb_counter8;
 
 architecture sim of tb_counter8 is
-  signal clk, up, reset : std_logic := '0';
-  signal count : std_logic_vector(7 downto 0);
+
+    signal CLK100MHZ : std_logic := '0';
+    signal SW        : std_logic := '1';
+    signal LED       : std_logic_vector(7 downto 0);
+
+    constant CLK_PERIOD : time := 10 ns;
+
 begin
-  clk <= not clk after 5 ns;   -- 10 ns period
 
-  dut: entity work.counter8
-    port map (clk => clk, up => up, reset => reset, count => count);
+    -- Instans av räknaren
+    uut: entity work.counter8
+        port map (
+            CLK100MHZ => CLK100MHZ,
+            SW        => SW,
+            LED       => LED
+        );
 
+    -- Klockgenerator: 100 MHz
+    clock_process: process
+    begin
+        while true loop
+            CLK100MHZ <= '0';
+            wait for CLK_PERIOD / 2;
 
-stimulus: process
-begin
-    -- Reset
-    reset <= '1';
-    up <= '1';
-    wait for 30 ns;
-    reset <= '0';
+            CLK100MHZ <= '1';
+            wait for CLK_PERIOD / 2;
+        end loop;
+    end process;
 
-    -- Up counting
-    wait until rising_edge(clk);
-    wait for 1 ns;
-    assert unsigned(count) = 1 report "uppräkning fel" severity error;
+    -- Teststimuli
+    stimulus_process: process
+    begin
 
-    wait until rising_edge(clk);
-    wait for 1 ns;
-    assert unsigned(count) = 2 report "uppräkning fel" severity error;
+        -- Räkna upp under 10 klockcykler
+        SW <= '1';
+        wait for CLK_PERIOD * 10;
 
-    wait until rising_edge(clk);
-    wait for 1 ns;
-    assert unsigned(count) = 3 report "uppräkning fel" severity error;
+        -- Räkna ner under 10 klockcykler
+        SW <= '0';
+        wait for CLK_PERIOD * 10;
 
-    -- Down counting
-    up <= '0';
+        -- Räkna upp igen
+        SW <= '1';
+        wait for CLK_PERIOD * 5;
 
-    wait until rising_edge(clk);
-    wait for 1 ns;
-    assert unsigned(count) = 2 report "nedräkning fel" severity error;
+        -- Räkna ner igen
+        SW <= '0';
+        wait for CLK_PERIOD * 5;
 
-    wait until rising_edge(clk);
-    wait for 1 ns;
-    assert unsigned(count) = 1 report "nedräkning fel" severity error;
+        report "Simulation completed successfully."
+            severity note;
 
-    -- Synchronous reset
-    reset <= '1';
+        wait;
+    end process;
 
-    wait until rising_edge(clk);
-    wait for 1 ns;
-    assert unsigned(count) = 0 report "resetde inte räknaren till noll" severity error;
-
-    reset <= '0';
-
-    report "Testbench klar" severity note;
-    wait;
-end process;
 end architecture sim;

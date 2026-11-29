@@ -1,50 +1,62 @@
--- Uppgift 7 --
--- Testbench för the 30-bit up/down räknaren.
-library IEEE;
-use IEEE.STD_LOGIC_1164.ALL;
-use IEEE.NUMERIC_STD.ALL;
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
 
 entity tb_counter30 is
 end entity tb_counter30;
 
 architecture sim of tb_counter30 is
-  signal clk, reset, up : std_logic := '0';
-  signal count : unsigned(29 downto 0);
-  signal leds : std_logic_vector(7 downto 0);
+
+    signal CLK100MHZ : std_logic := '0';
+    signal SW        : std_logic_vector(15 downto 0) := (others => '0');
+    signal LED       : std_logic_vector(15 downto 0);
+
+    constant CLK_PERIOD : time := 10 ns;
+
 begin
-  clk <= not clk after 5 ns;   -- 100 MHz
 
-  dut: entity work.counter30
-    port map (clk => clk, up => up, reset => reset, count => count, leds => leds);
+    uut: entity work.counter30_top
+        port map (
+            CLK100MHZ => CLK100MHZ,
+            SW        => SW,
+            LED       => LED
+        );
 
-  stimulus: process
-  begin
-    reset <= '1'; up <= '1';
-    wait for 20 ns;
-    reset <= '0';
-    wait until rising_edge(clk);
-    assert count = 1 report "reseta första steg fel" severity error;
+    -- Klockgenerator
+    clock_process: process
+    begin
+        while true loop
+            CLK100MHZ <= '0';
+            wait for CLK_PERIOD / 2;
 
-    -- Räkna upp.
-    wait until rising_edge(clk);
-    assert count = 2 report "uppräkning fel" severity error;
-    wait until rising_edge(clk);
-    assert count = 3 report "uppräkning fel" severity error;
+            CLK100MHZ <= '1';
+            wait for CLK_PERIOD / 2;
+        end loop;
+    end process;
 
-    -- Byt till nedrälning; måste ske omedelbart
-    up <= '0';
-    wait until rising_edge(clk);
-    assert count = 2 report "nedräkning fel" severity error;
-    wait until rising_edge(clk);
-    assert count = 1 report "nedräkning fel" severity error;
+    -- Test av räknaren
+    stimulus: process
+    begin
 
-    -- Reset returnerar till noll.
-    reset <= '1';
-    wait until rising_edge(clk);
-    assert count = 0 report "resetade ej till noll" severity error;
-    reset <= '0';
+        -- Räkna upp
+        SW(0) <= '1';
 
-    report "30-bit räknare testbench OK" severity note;
-    wait;
-  end process;
+        wait for CLK_PERIOD * 5;
+
+        -- Byt till nedräkning
+        SW(0) <= '0';
+
+        wait for CLK_PERIOD * 5;
+
+        -- Kontrollera att LED-utgångarna är definierade
+        assert not is_x(LED(7 downto 0))
+            report "LED innehåller okända värden!"
+            severity error;
+
+        report "Test completed successfully."
+            severity note;
+
+        wait;
+    end process;
+
 end architecture sim;

@@ -1,4 +1,4 @@
-# Uppgift 6 - AND grind på Basys3: LD0 = SW1 AND SW0
+# Uppgift 6 - AND gate on Basys3: LD0 = SW1 AND SW0
 ## Switch 0
 set_property PACKAGE_PIN V17 [get_ports {SW[0]}]
 set_property IOSTANDARD LVCMOS33 [get_ports {SW[0]}]
