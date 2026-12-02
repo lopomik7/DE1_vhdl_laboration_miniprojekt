@@ -1,0 +1,7 @@
+v 4
+file . "../tb/tb_fsm6.vhd" "4f81e19b03bcc8830af894a1695380f62ba74bea" "20261201213320.138":
+  entity tb_fsm6 at 1( 0) + 0 on 61;
+  architecture sim of tb_fsm6 at 4( 73) + 0 on 62;
+file . "../src/fsm6.vhd" "c3c348843e55f77df620141223983192ef602e17" "20261201213320.131":
+  entity fsm6 at 1( 0) + 0 on 59;
+  architecture rtl of fsm6 at 10( 155) + 0 on 60;
