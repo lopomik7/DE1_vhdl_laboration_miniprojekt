@@ -1,83 +1,92 @@
--- Uppgift 14 -- Kvadraturgivare och svepande LED-mönster
---
--- Läser av en mekanisk kvadraturgivare (encoder) med A/B och bestämmer
--- rotationsriktningen, och flyttar därefter ett 16-bitars one-hot-mönster
--- i den riktningen.
---
--- Förlitar sig på debounce_fall för synkronisering och avstudsning av A.
--- En fallande A-flank ger ett tick. På den rena A-flanken avläses B: hög
--- vänster, lägg höger.
-
-library ieee;
-use ieee.std_logic_1164.all;
+library IEEE;
+use IEEE.STD_LOGIC_1164.ALL;
 
 entity encoder_led is
-  generic (
-    STABLE_CYCLES : positive := 1000000
-  );
-  port (
-    clk, reset : in std_logic;
-    enc_a, enc_b : in std_logic;
-    LEDs : out std_logic_vector(15 downto 0)
-  );
-end entity;
+    generic (
+        -- Avstudsningsparametern
+        -- Standardvärde 21 för riktig hårdvara
+        DEBOUNCE_N : integer := 21
+    );
 
-architecture rtl of encoder_led is
+    port (
+        clk     : in  std_logic;
+        reset   : in  std_logic;
 
-  signal a_clean, a_tick : std_logic;
+        enc_A   : in  std_logic;
+        enc_B   : in  std_logic;
 
-  signal b_sync1, b_sync2 : std_logic := '1';
+        led     : out std_logic_vector(15 downto 0)
+    );
+end encoder_led;
 
-  -- Börja med LD7 tänd
-  signal pattern : std_logic_vector(15 downto 0) := x"0080";
+architecture Behavioral of encoder_led is
+
+    -- Signaler från avstudsningskretsen
+    signal db_level : std_logic;
+    signal db_tick  : std_logic;
+
+    -- 16-bitars skiftregister
+    signal led_reg : std_logic_vector(15 downto 0);
 
 begin
 
-  -- Avstudsningskrets för signal A
-  u_db: entity work.debounce_fall
-    generic map (
-      STABLE_CYCLES => STABLE_CYCLES
-    )
-    port map (
-      clk   => clk,
-      reset => reset,
-      din   => enc_a,
-      clean => a_clean,
-      tick  => a_tick
-    );
+    ------------------------------------------------
+    -- AVSTUDSNINGSKRETS
+    ------------------------------------------------
 
-  -- Synkronisering av signal B
-  process(clk)
-  begin
-    if rising_edge(clk) then
-      b_sync1 <= enc_b;
-      b_sync2 <= b_sync1;
+    debounce_inst : entity work.debounce
+        generic map (
+            N => DEBOUNCE_N
+        )
+        port map (
+            clk      => clk,
+            reset    => reset,
+            sw       => enc_A,
+            db_level => db_level,
+            db_tick  => db_tick
+        );
 
-      if reset = '1' then
-        pattern <= x"0080";
 
-      elsif a_tick = '1' then
+    ------------------------------------------------
+    -- LED-SKIFTREGISTER
+    ------------------------------------------------
 
-        -- Bestäm rotationsriktning med hjälp av B
-        if b_sync2 = '1' then
+    process(clk, reset)
+    begin
 
-          -- Flytta LED-pricken åt vänster
-          if pattern(15) = '0' then
-            pattern <= pattern(14 downto 0) & '0';
-          end if;
+        if reset = '1' then
 
-        else
+            -- Börja med LD7 tänd
+            led_reg <= "0000000010000000";
 
-          -- Flytta LED-pricken åt höger
-          if pattern(0) = '0' then
-            pattern <= '0' & pattern(15 downto 1);
-          end if;
+        elsif rising_edge(clk) then
+
+            -- Skifta endast när debounce ger ett tick
+            if db_tick = '1' then
+
+                if enc_B = '0' then
+
+                    -- Flytta pricken åt vänster
+                    led_reg <= led_reg(14 downto 0) & led_reg(15);
+
+                else
+
+                    -- Flytta pricken åt höger
+                    led_reg <= led_reg(0) & led_reg(15 downto 1);
+
+                end if;
+
+            end if;
 
         end if;
-      end if;
-    end if;
-  end process;
 
-  LEDs <= pattern;
+    end process;
 
-end architecture;
+
+    ------------------------------------------------
+    -- UTGÅNGAR
+    ------------------------------------------------
+
+    led <= led_reg;
+
+end Behavioral;

@@ -1,341 +1,417 @@
--- Miniprojekt -- Kodlås Deluxe
+-- Miniprojekt: Kodlas Deluxe
+-- Basys3
 --
--- Fyra-sifrig kodlås implementerat med en synkron tillstådsmaskin (FSM)
--- beskriven med två processer: en klockad för tillståndsregistret och en
--- kombinatorisk för nästa-tillstånd-logiken.
+-- Kod: 1-2-3-4
 --
--- Funktioner enligt PDF:ens miniprojekt:
---   * Låst == LD0 lyser, Öppet == LD1 lyser
---   * BTNL (W19) låser låset.
---   * En korrekt fyrsifrig sekvens öppna låset, en siffra i taget.
---   * Siffran 0-9 väljs med switcharna SW3..SW0 och registreras med BTNR (T17).
---   * Aktuell switchsiffra visas på högra sifran i 7-segmentsdisplayen.
---   * Kort glad ton vid korrekt kod, lägre sorgsen ton vid fel kod eller
---     när låset låses.
+-- LD0: Låset ar låst
+-- LD1: Låset ar öppet
+-- BTNL: Lås låset
+-- BTNR: Mata in vald siffra
+-- SW3..SW0: Valj siffra 0-9
+-- BTNC: Reset
+--
+-- FSM: Synkron tillstandsmaskin med tva processer.
 
-
-library ieee;
-use ieee.std_logic_1164.all;
-use ieee.numeric_std.all;
+library IEEE;
+use IEEE.STD_LOGIC_1164.ALL;
+use IEEE.NUMERIC_STD.ALL;
 
 entity code_lock is
-  port (
-    clk          : in  std_logic;
-    btn_lock     : in  std_logic;
-    btn_enter    : in  std_logic;
-    sw           : in  std_logic_vector(3 downto 0);
+    generic (
+        DEBOUNCE_N : integer := 21
+    );
 
-    locked_led   : out std_logic;
-    unlocked_led : out std_logic;
+    port (
+        clk     : in  std_logic;
+        reset   : in  std_logic;
 
-    an           : out std_logic_vector(3 downto 0);
-    sseg         : out std_logic_vector(6 downto 0);
+        btnl    : in  std_logic;
+        btnr    : in  std_logic;
 
-    buzz         : out std_logic
-  );
-end entity;
+        sw      : in  std_logic_vector(3 downto 0);
 
-architecture rtl of code_lock is
+        led     : out std_logic_vector(1 downto 0);
 
-  ------------------------------------------------------------------
-  -- KOD
-  ------------------------------------------------------------------
+        seg     : out std_logic_vector(6 downto 0);
+        an      : out std_logic_vector(3 downto 0);
+        dp      : out std_logic;
 
-  constant CODE0 : unsigned(3 downto 0) := "0001";
-  constant CODE1 : unsigned(3 downto 0) := "0011";
-  constant CODE2 : unsigned(3 downto 0) := "0011";
-  constant CODE3 : unsigned(3 downto 0) := "0111";
+        buzzer  : out std_logic
+    );
+end code_lock;
 
-  ------------------------------------------------------------------
-  -- AVSTUDSNING MED DEBOUNCE_FALL SOM SUBENHET
-  -- 10 ms vid 100 MHz
-  ------------------------------------------------------------------
 
-  constant DB_CYCLES : positive := 1000000;
+architecture Behavioral of code_lock is
 
-  signal l_n, e_n : std_logic;
+    ------------------------------------------------
+    -- FSM
+    ------------------------------------------------
 
-  signal l_clean, e_clean : std_logic;
+    type state_type is (
+        LOCKED_0,
+        LOCKED_1,
+        LOCKED_2,
+        LOCKED_3,
+        UNLOCKED
+    );
 
-  signal l_press, e_press : std_logic;
+    signal state_reg, state_next : state_type;
 
-  ------------------------------------------------------------------
-  -- FSM
-  ------------------------------------------------------------------
 
-  type state_t is (
-    LOCKED_0,
-    DIGIT_1,
-    DIGIT_2,
-    DIGIT_3,
-    OPEN_STATE
-  );
+    ------------------------------------------------
+    -- DEBOUNCE
+    ------------------------------------------------
 
-  signal state_reg  : state_t := LOCKED_0;
-  signal state_next : state_t := LOCKED_0;
+    signal btnr_tick  : std_logic;
+    signal btnl_tick  : std_logic;
 
-  ------------------------------------------------------------------
-  -- LJUD
-  ------------------------------------------------------------------
+    signal btnr_level : std_logic;
+    signal btnl_level : std_logic;
 
-  constant TONE_CYCLES : natural := 10_000_000;
 
-  constant HAPPY_DIV : natural := 45_454;
-  constant SAD_DIV   : natural := 90_908;
+    ------------------------------------------------
+    -- SOUND
+    ------------------------------------------------
 
-  signal tone_half_period :
-    natural range 1 to SAD_DIV := HAPPY_DIV;
+    signal happy_start : std_logic;
+    signal sad_start   : std_logic;
 
-  signal tone_div_count :
-    natural range 0 to SAD_DIV-1 := 0;
+    signal buzzer_reg : std_logic := '0';
 
-  signal tone_duration :
-    natural range 0 to TONE_CYCLES-1 := 0;
+    signal tone_count :
+        integer range 0 to 40000 := 0;
 
-  signal tone_active : std_logic := '0';
-  signal buzz_reg    : std_logic := '0';
+    signal sound_time :
+        integer range 0 to 30000000 := 0;
 
-  signal happy_event : std_logic := '0';
-  signal sad_event   : std_logic := '0';
+    signal tone_half_period :
+        integer range 1 to 40000 := 19000;
+
 
 begin
 
-  ------------------------------------------------------------------
-  -- 1. AVSTUDSNING AV KNAPPAR
-  ------------------------------------------------------------------
+    ------------------------------------------------
+    -- DEBOUNCE BTNR
+    ------------------------------------------------
 
-  -- Knapparna är aktiva höga.
-  -- Invertering gör att knapptryckning blir en fallande flank.
-
-  l_n <= not btn_lock;
-  e_n <= not btn_enter;
-
-  -- Avstudsning av BTNL
-
-  db_lock: entity work.debounce_fall
-    generic map (
-      STABLE_CYCLES => DB_CYCLES
-    )
-    port map (
-      clk   => clk,
-      reset => '0',
-      din   => l_n,
-      clean => l_clean,
-      tick  => l_press
-    );
-
-  -- Avstudsning av BTNR
-
-  db_enter: entity work.debounce_fall
-    generic map (
-      STABLE_CYCLES => DB_CYCLES
-    )
-    port map (
-      clk   => clk,
-      reset => '0',
-      din   => e_n,
-      clean => e_clean,
-      tick  => e_press
-    );
+    debounce_right : entity work.debounce
+        generic map (
+            N => DEBOUNCE_N
+        )
+        port map (
+            clk      => clk,
+            reset    => reset,
+            sw       => btnr,
+            db_level => btnr_level,
+            db_tick  => btnr_tick
+        );
 
 
-  ------------------------------------------------------------------
-  -- 2. FSM: TILLSTÅNDSREGISTER
-  ------------------------------------------------------------------
+    ------------------------------------------------
+    -- DEBOUNCE BTNL
+    ------------------------------------------------
 
-  process(clk)
-  begin
-    if rising_edge(clk) then
-      state_reg <= state_next;
-    end if;
-  end process;
+    debounce_left : entity work.debounce
+        generic map (
+            N => DEBOUNCE_N
+        )
+        port map (
+            clk      => clk,
+            reset    => reset,
+            sw       => btnl,
+            db_level => btnl_level,
+            db_tick  => btnl_tick
+        );
 
 
-  ------------------------------------------------------------------
-  -- 3. FSM: NÄSTA-TILLSTÅNDSLOGIK
-  ------------------------------------------------------------------
+    ------------------------------------------------
+    -- PROCESS 1: FSM REGISTER
+    -- Synkron process
+    ------------------------------------------------
 
-  process(all)
-  begin
+    process(clk)
+    begin
 
-    state_next <= state_reg;
+        if rising_edge(clk) then
 
-    happy_event <= '0';
-    sad_event   <= '0';
+            if reset = '1' then
+                state_reg <= LOCKED_0;
 
-    -- Lås alltid låset med BTNL
-
-    if l_press = '1' then
-
-      state_next <= LOCKED_0;
-      sad_event <= '1';
-
-    else
-
-      case state_reg is
-
-        when LOCKED_0 =>
-
-          if e_press = '1' then
-
-            if unsigned(sw) = CODE0 then
-              state_next <= DIGIT_1;
             else
-              state_next <= LOCKED_0;
-              sad_event <= '1';
+                state_reg <= state_next;
+
             end if;
-
-          end if;
-
-
-        when DIGIT_1 =>
-
-          if e_press = '1' then
-
-            if unsigned(sw) = CODE1 then
-              state_next <= DIGIT_2;
-            else
-              state_next <= LOCKED_0;
-              sad_event <= '1';
-            end if;
-
-          end if;
-
-
-        when DIGIT_2 =>
-
-          if e_press = '1' then
-
-            if unsigned(sw) = CODE2 then
-              state_next <= DIGIT_3;
-            else
-              state_next <= LOCKED_0;
-              sad_event <= '1';
-            end if;
-
-          end if;
-
-
-        when DIGIT_3 =>
-
-          if e_press = '1' then
-
-            if unsigned(sw) = CODE3 then
-              state_next <= OPEN_STATE;
-              happy_event <= '1';
-            else
-              state_next <= LOCKED_0;
-              sad_event <= '1';
-            end if;
-
-          end if;
-
-
-        when OPEN_STATE =>
-
-          state_next <= OPEN_STATE;
-
-      end case;
-
-    end if;
-
-  end process;
-
-
-  ------------------------------------------------------------------
-  -- 4. LED-INDIKERING
-  ------------------------------------------------------------------
-
-  locked_led <= '1' when state_reg /= OPEN_STATE else '0';
-
-  unlocked_led <= '1' when state_reg = OPEN_STATE else '0';
-
-
-  ------------------------------------------------------------------
-  -- 5. LJUDGENERATOR
-  ------------------------------------------------------------------
-
-  process(clk)
-  begin
-    if rising_edge(clk) then
-
-      if happy_event = '1' or sad_event = '1' then
-
-        if happy_event = '1' then
-          tone_half_period <= HAPPY_DIV;
-        else
-          tone_half_period <= SAD_DIV;
-        end if;
-
-        tone_active <= '1';
-        tone_duration <= 0;
-        tone_div_count <= 0;
-        buzz_reg <= '0';
-
-      elsif tone_active = '1' then
-
-        if tone_duration = TONE_CYCLES-1 then
-
-          tone_active <= '0';
-          tone_duration <= 0;
-          buzz_reg <= '0';
-
-        else
-
-          tone_duration <= tone_duration + 1;
 
         end if;
 
-        if tone_div_count = tone_half_period-1 then
+    end process;
 
-          tone_div_count <= 0;
-          buzz_reg <= not buzz_reg;
+
+    ------------------------------------------------
+    -- PROCESS 2: FSM NEXT STATE LOGIC
+    -- Kombinatorisk process
+    ------------------------------------------------
+
+    process(state_reg, btnr_tick, btnl_tick, sw)
+    begin
+
+        -- Standardvarden
+        state_next <= state_reg;
+
+        happy_start <= '0';
+        sad_start <= '0';
+
+
+        -- BTNL laser alltid laset
+
+        if btnl_tick = '1' then
+
+            state_next <= LOCKED_0;
+            sad_start <= '1';
 
         else
 
-          tone_div_count <= tone_div_count + 1;
+            case state_reg is
+
+                ------------------------------------
+                -- SIFFRA 1
+                ------------------------------------
+
+                when LOCKED_0 =>
+
+                    if btnr_tick = '1' then
+
+                        if sw = "0001" then
+                            state_next <= LOCKED_1;
+
+                        else
+                            state_next <= LOCKED_0;
+                            sad_start <= '1';
+                        end if;
+
+                    end if;
+
+
+                ------------------------------------
+                -- SIFFRA 2
+                ------------------------------------
+
+                when LOCKED_1 =>
+
+                    if btnr_tick = '1' then
+
+                        if sw = "0010" then
+                            state_next <= LOCKED_2;
+
+                        else
+                            state_next <= LOCKED_0;
+                            sad_start <= '1';
+                        end if;
+
+                    end if;
+
+
+                ------------------------------------
+                -- SIFFRA 3
+                ------------------------------------
+
+                when LOCKED_2 =>
+
+                    if btnr_tick = '1' then
+
+                        if sw = "0011" then
+                            state_next <= LOCKED_3;
+
+                        else
+                            state_next <= LOCKED_0;
+                            sad_start <= '1';
+                        end if;
+
+                    end if;
+
+
+                ------------------------------------
+                -- SIFFRA 4
+                ------------------------------------
+
+                when LOCKED_3 =>
+
+                    if btnr_tick = '1' then
+
+                        if sw = "0100" then
+                            state_next <= UNLOCKED;
+                            happy_start <= '1';
+
+                        else
+                            state_next <= LOCKED_0;
+                            sad_start <= '1';
+                        end if;
+
+                    end if;
+
+
+                ------------------------------------
+                -- LÅS ÖPPET
+                ------------------------------------
+
+                when UNLOCKED =>
+
+                    state_next <= UNLOCKED;
+
+            end case;
 
         end if;
 
-      else
-
-        buzz_reg <= '0';
-        tone_div_count <= 0;
-
-      end if;
-
-    end if;
-  end process;
-
-  buzz <= buzz_reg;
+    end process;
 
 
-  ------------------------------------------------------------------
-  -- 6. 7-SEGMENTSDISPLAY
-  ------------------------------------------------------------------
+    ------------------------------------------------
+    -- LED STATUS
+    --
+    -- led(0) = LD0 = LAST
+    -- led(1) = LD1 = OPPET
+    ------------------------------------------------
 
-  an <= "1110";
+    process(state_reg)
+    begin
 
-  process(sw)
-  begin
+        led <= "01";
 
-    case sw is
+        if state_reg = UNLOCKED then
+            led <= "10";
+        end if;
 
-      when "0000" => sseg <= "1000000"; -- 0
-      when "0001" => sseg <= "1111001"; -- 1
-      when "0010" => sseg <= "0100100"; -- 2
-      when "0011" => sseg <= "0110000"; -- 3
-      when "0100" => sseg <= "0011001"; -- 4
-      when "0101" => sseg <= "0010010"; -- 5
-      when "0110" => sseg <= "0000010"; -- 6
-      when "0111" => sseg <= "1111000"; -- 7
-      when "1000" => sseg <= "0000000"; -- 8
-      when "1001" => sseg <= "0010000"; -- 9
+    end process;
 
-      when others => sseg <= "1111111";
 
-    end case;
+    ------------------------------------------------
+    -- 7-SEGMENT DISPLAY
+    -- Visar aktuell switchsiffra
+    -- Anvander hogra displaypositionen
+    ------------------------------------------------
 
-  end process;
+    process(sw)
+    begin
 
-end architecture;
+        -- Aktiv hogra displaypositionen
+        an <= "1110";
+
+        -- Decimalpunkt av
+        dp <= '1';
+
+        case sw is
+
+            when "0000" =>
+                seg <= "1000000";
+
+            when "0001" =>
+                seg <= "1111001";
+
+            when "0010" =>
+                seg <= "0100100";
+
+            when "0011" =>
+                seg <= "0110000";
+
+            when "0100" =>
+                seg <= "0011001";
+
+            when "0101" =>
+                seg <= "0010010";
+
+            when "0110" =>
+                seg <= "0000010";
+
+            when "0111" =>
+                seg <= "1111000";
+
+            when "1000" =>
+                seg <= "0000000";
+
+            when "1001" =>
+                seg <= "0010000";
+
+            when others =>
+                seg <= "1111111";
+
+        end case;
+
+    end process;
+
+
+    ------------------------------------------------
+    -- SOUND GENERATOR
+    -- System clock: 100 MHz
+    --
+    -- Glad ton: ca 2632 Hz
+    -- Sorgsen ton: ca 1316 Hz
+    ------------------------------------------------
+
+    process(clk)
+    begin
+
+        if rising_edge(clk) then
+
+            if reset = '1' then
+
+                tone_count <= 0;
+                sound_time <= 0;
+                tone_half_period <= 19000;
+                buzzer_reg <= '0';
+
+
+            elsif happy_start = '1' then
+
+                -- Glad ton, cirka 0.1 sekund
+
+                tone_half_period <= 19000;
+                sound_time <= 10000000;
+                tone_count <= 0;
+                buzzer_reg <= '0';
+
+
+            elsif sad_start = '1' then
+
+                -- Sorgsen ton, cirka 0.3 sekund
+
+                tone_half_period <= 38000;
+                sound_time <= 30000000;
+                tone_count <= 0;
+                buzzer_reg <= '0';
+
+
+            elsif sound_time > 0 then
+
+                sound_time <= sound_time - 1;
+
+                if tone_count = tone_half_period - 1 then
+
+                    tone_count <= 0;
+                    buzzer_reg <= not buzzer_reg;
+
+                else
+
+                    tone_count <= tone_count + 1;
+
+                end if;
+
+
+            else
+
+                tone_count <= 0;
+                buzzer_reg <= '0';
+
+            end if;
+
+        end if;
+
+    end process;
+
+
+    ------------------------------------------------
+    -- BUZZER OUTPUT
+    ------------------------------------------------
+
+    buzzer <= buzzer_reg;
+
+end Behavioral;
