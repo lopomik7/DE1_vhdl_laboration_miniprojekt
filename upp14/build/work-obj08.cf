@@ -1,0 +1,10 @@
+v 4
+file . "../tb/tb_encoder_led_top.vhd" "8a5e070a747fa2ead4e5e77fc872eb9216ff7675" "20261204135640.559":
+  entity tb_encoder_led_top at 1( 0) + 0 on 37;
+  architecture sim of tb_encoder_led_top at 7( 86) + 0 on 38;
+file . "../src/encoder_led_top.vhd" "09f3c68765a687a95ede1d21679387d3e41fb28c" "20261204135640.545":
+  entity encoder_led_top at 1( 0) + 0 on 35;
+  architecture rtl of encoder_led_top at 19( 507) + 0 on 36;
+file . "../src/debounce_fsmd.vhd" "356f512d181f0bf38f617aac0b5b62bb0441e2d2" "20261204135640.544":
+  entity debounce_fsmd at 1( 0) + 0 on 33;
+  architecture rtl of debounce_fsmd at 19( 470) + 0 on 34;
